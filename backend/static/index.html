@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Quest - Video Dialogue Finder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23555'/%3E%3Crect x='2' y='3' width='12' height='9' fill='%23f5f5f0'/%3E%3Ccircle cx='6' cy='7.5' r='1.6' fill='%23a33'/%3E%3Crect x='8' y='6.5' width='4.5' height='2' fill='%234a7a4a'/%3E%3C/svg%3E">
+<style>
+  body {
+    font-family: Georgia, "Times New Roman", serif;
+    max-width: 760px;
+    margin: 24px auto;
+    padding: 0 16px;
+    background: #f5f5f0;
+    color: #222;
+  }
+  h1 { border-bottom: 2px solid #555; padding-bottom: 6px; }
+  h2 { font-size: 1.1em; margin-top: 0; }
+  fieldset {
+    background: #fff;
+    border: 1px solid #999;
+    margin-bottom: 20px;
+  }
+  legend { font-weight: bold; padding: 0 8px; }
+  label {
+    display: block;
+    margin: 8px 0 2px;
+    font-size: 0.9em;
+    font-weight: bold;
+  }
+  input[type="text"] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px;
+    border: 1px solid #999;
+    font-family: "Courier New", monospace;
+    font-size: 0.9em;
+  }
+  button {
+    margin-top: 10px;
+    padding: 6px 18px;
+    font-family: inherit;
+    font-size: 0.95em;
+    border: 1px solid #555;
+    background: #e8e8e0;
+    cursor: pointer;
+  }
+  button:hover { background: #ddd; }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .status { margin-top: 10px; font-style: italic; color: #666; }
+  .status code {
+    font-style: normal;
+    background: #eee;
+    padding: 1px 5px;
+    border: 1px solid #ccc;
+  }
+  .badge {
+    display: inline-block;
+    font-style: normal;
+    font-weight: bold;
+    color: #fff;
+    padding: 2px 10px;
+    border-radius: 3px;
+    font-size: 0.85em;
+    margin-left: 6px;
+  }
+  .spinner {
+    display: inline-block;
+    width: 0.9em; height: 0.9em;
+    border: 2px solid #999;
+    border-top-color: #333;
+    border-radius: 50%;
+    margin-left: 8px;
+    vertical-align: -12%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .result {
+    display: none;
+    margin-top: 14px;
+    border: 1px solid #4a7a4a;
+    background: #f0f7f0;
+    padding: 10px;
+  }
+  .result.show { display: block; }
+  .result table { border-collapse: collapse; margin-bottom: 10px; }
+  .result td {
+    border: 1px solid #bbb;
+    padding: 4px 10px;
+    font-family: "Courier New", monospace;
+    font-size: 0.9em;
+    background: #fff;
+  }
+  .result td.k { font-weight: bold; background: #eef; }
+  .result img { max-width: 100%; border: 1px solid #555; }
+  .error {
+    display: none;
+    margin-top: 14px;
+    border: 1px solid #a33;
+    background: #fdeeee;
+    color: #a33;
+    padding: 10px;
+    white-space: pre-wrap;
+  }
+  .error.show { display: block; }
+  a { color: #2255aa; }
+  .small { font-size: 0.85em; color: #777; }
+</style>
+</head>
+<body>
+
+<h1>🎬 Quest &mdash; Video Dialogue Finder</h1>
+<p class="small">
+  Finds the exact frame where a dialogue line appears in a video.
+  API docs: <a href="/docs" target="_blank">/docs</a> &middot; Server: <span id="srv">checking...</span>
+</p>
+
+<fieldset>
+  <legend>1 &middot; Solve (one-shot)</legend>
+  <h2>URL + dialogue &rarr; timestamp, frame, text, image</h2>
+  <label for="solve-url">Video URL</label>
+  <input type="text" id="solve-url" value="https://ok.ru/video/248244667877">
+  <label for="solve-query">Dialogue</label>
+  <input type="text" id="solve-query" value="My mind rebels at stagnation">
+  <button id="solve-btn" onclick="solve()">Solve</button>
+  <div class="status" id="solve-status"></div>
+  <div class="result" id="solve-result"></div>
+  <div class="error" id="solve-error"></div>
+</fieldset>
+
+<fieldset>
+  <legend>2 &middot; Process a new video (background)</legend>
+  <h2>Download + transcribe, then poll status automatically</h2>
+  <label for="proc-url">Video URL</label>
+  <input type="text" id="proc-url" placeholder="https://...">
+  <button id="proc-btn" onclick="processVideo()">Start processing</button>
+  <div class="status" id="proc-status"></div>
+  <div class="error" id="proc-error"></div>
+</fieldset>
+
+<fieldset>
+  <legend>3 &middot; Search dialogue</legend>
+  <h2>In an already processed video (video_id or URL)</h2>
+  <label for="search-vid">Video ID (optional if URL given)</label>
+  <input type="text" id="search-vid" value="30a63254-3620-494b-a50f-9bd4a6a0b8ab">
+  <label for="search-url">URL (optional if video_id given)</label>
+  <input type="text" id="search-url" placeholder="https://...">
+  <label for="search-query">Dialogue</label>
+  <input type="text" id="search-query" value="My mind rebels at stagnation">
+  <button id="search-btn" onclick="search()">Search</button>
+  <div class="status" id="search-status"></div>
+  <div class="result" id="search-result"></div>
+  <div class="error" id="search-error"></div>
+</fieldset>
+
+<p class="small">Quest1 backend &middot; FastAPI + faster-whisper + OpenCV + Neon PostgreSQL</p>
+
+<script>
+function $(id) { return document.getElementById(id); }
+
+function showStatus(id, msg) { $(id).textContent = msg; }
+
+function errText(err) {
+  if (err == null) return "Unknown error.";
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  if (typeof err === "object") {
+    // FastAPI HTTPException detail objects: prefer the human parts.
+    if (err.reason) return (err.message ? err.message + " " : "") + err.reason;
+    if (err.message) return err.message;
+    return JSON.stringify(err, null, 2);
+  }
+  return String(err);
+}
+
+function showError(id, err) {
+  const el = $(id);
+  el.textContent = "Error: " + errText(err);
+  el.classList.add("show");
+}
+
+function clear(id) {
+  $(id + "-status").textContent = "";
+  $(id + "-error").classList.remove("show");
+  const res = $(id + "-result");
+  if (res) res.classList.remove("show");
+}
+
+async function api(path, body) {
+  const resp = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw (data && data.detail !== undefined
+      ? data.detail
+      : "HTTP " + resp.status);
+  }
+  return data;
+}
+
+function renderResult(elId, r) {
+  const el = $(elId);
+  el.innerHTML =
+    '<table>' +
+    '<tr><td class="k">Timestamp</td><td>' + r.timestamp + '</td></tr>' +
+    '<tr><td class="k">Frame number</td><td>' + r.frame_number + '</td></tr>' +
+    '<tr><td class="k">Dialogue text</td><td>"' + r.matched_text + '"</td></tr>' +
+    (r.cached !== undefined
+      ? '<tr><td class="k">Cached</td><td>' + r.cached + '</td></tr>' : '') +
+    '</table>' +
+    '<img src="' + r.image_url + '" alt="frame ' + r.frame_number + '">' +
+    '<div class="small"><a href="' + r.image_url +
+    '" target="_blank">open full frame</a></div>';
+  el.classList.add("show");
+}
+
+const STATUS_LABELS = {
+  pending: "Queued",
+  downloading: "Downloading video",
+  video_ready: "Video downloaded",
+  extracting_audio: "Extracting audio",
+  audio_ready: "Audio ready",
+  transcribing: "Transcribing with Whisper",
+  transcribed: "Ready",
+  failed: "Failed"
+};
+const STATUS_COLORS = {
+  pending: "#888", downloading: "#b06a00", video_ready: "#666",
+  extracting_audio: "#1f6fb2", audio_ready: "#1f6fb2",
+  transcribing: "#8a6d00", transcribed: "#2a7a2a", failed: "#a33"
+};
+
+// Stage weights used to estimate how long each phase takes relative to
+// the total, per minute of video (heuristic, tuned from real runs).
+const STAGE_WEIGHT = {
+  downloading: 0.5,     // ~0.5 min/min  (fast), often network-bound
+  extracting_audio: 0.08,
+  transcribing: 6.0,    // ~6 min/min of audio with whisper 'small' on CPU
+  video_ready: 0
+};
+
+// Keeps per-status-slot elapsed timers so the ETA is stable across polls.
+const timersBySlot = {};   // "solve" | "proc"
+
+function humanDur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return sec + "s";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m < 60) return m + "m " + s + "s";
+  const h = Math.floor(m / 60);
+  return h + "h " + (m % 60) + "m";
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+function startTimer(slot) {
+  if (!timersBySlot[slot]) timersBySlot[slot] = { startedMs: Date.now() };
+}
+
+function elapsedFor(slot) {
+  const t = timersBySlot[slot];
+  return t ? (Date.now() - t.startedMs) / 1000 : 0;
+}
+
+function etaFor(slot, status, duration) {
+  /*
+   * Rough estimate of remaining time for the current stage, derived from
+   * how long this stage has already been running vs an expected duration
+   * that scales with the video length (see STAGE_WEIGHT).
+   * Returns a short string WITHOUT the leading 'ETA' (the badge adds it),
+   * or null when we cannot estimate yet.
+   */
+  const w = STAGE_WEIGHT[status];
+  if (!w || !duration) return null;
+
+  const elapsed = elapsedFor(slot);
+  const expectedSec = w * (duration / 60) * 60; // seconds for this stage
+  const remainingSec = expectedSec - elapsed;
+
+  if (remainingSec <= 0) {
+    // Stage has overrun the estimate (common with slow CPUs / network).
+    // Don't fake a tiny number — signal it's still working.
+    return "finishing\u2026";
+  }
+  if (remainingSec < 5) return "0s";
+  return "~" + humanDur(remainingSec);
+}
+
+function badge(status, slot, duration) {
+  const label = STATUS_LABELS[status] || status;
+  const color = STATUS_COLORS[status] || "#666";
+  const eta = etaFor(slot, status, duration);
+  let etaHtml = '';
+  if (eta && status !== "transcribed" && status !== "failed") {
+    etaHtml = eta === "finishing\u2026"
+      ? ' <span class="badge" style="background:#333">finishing&hellip;</span>'
+      : ' <span class="badge" style="background:#333">ETA ' + eta + '</span>';
+  }
+  return '<span class="badge" style="background:' + color + '">' + label + '</span>' + etaHtml;
+}
+
+function statusLine(slot, el, videoId, status, duration) {
+  const isIdle = status === "transcribed" || status === "failed";
+  const elapsed = isIdle ? '' : ' <span class="small">(elapsed ' + humanDur(elapsedFor(slot)) + ')</span>';
+  el.innerHTML =
+    '<span class="small">video_id:</span> <code>' + videoId + '</code> &nbsp;' +
+    badge(status, slot, duration) +
+    (isIdle ? '' : '<span class="spinner"></span>') +
+    elapsed +
+    (duration ? ' <span class="small">[video ' + humanDur(duration) + ']</span>' : '');
+}
+
+function setStatus(id, html) {
+  const el = (typeof id === "string") ? $(id) : id;
+  if (el) el.innerHTML = html;
+}
+
+async function waitForTranscribe(slot, videoId, statusEl) {
+  // Returns the video record once it reaches 'transcribed' or 'failed'.
+  const start = Date.now();
+  const maxMs = 60 * 60 * 1000; // 1 hour
+  startTimer(slot);
+  let video = await getVideo(videoId);
+  statusLine(slot, statusEl, videoId, video.status, video.duration);
+  while (video.status !== "transcribed" && video.status !== "failed") {
+    if (Date.now() - start > maxMs) throw new Error("Timed out waiting for video processing.");
+    await sleep(3000);
+    video = await getVideo(videoId);
+    statusLine(slot, statusEl, videoId, video.status, video.duration);
+  }
+  return video;
+}
+
+async function getVideo(videoId) {
+  const resp = await fetch("/videos/" + videoId);
+  if (!resp.ok) throw new Error("Failed to read video status (HTTP " + resp.status + ").");
+  return resp.json();
+}
+
+async function solve() {
+  const btn = $("solve-btn");
+  btn.disabled = true;
+  clear("solve");
+  $("solve-result").classList.remove("show");
+  const st = $("solve-status");
+
+  const url = $("solve-url").value.trim();
+  const query = $("solve-query").value.trim();
+  if (!url || !query) {
+    showError("solve-error", "Both Video URL and Dialogue are required.");
+    btn.disabled = false;
+    return;
+  }
+
+  try {
+    // 1. Register / start background processing (returns video_id immediately).
+    const v = await api("/videos", { url: url });
+    setStatus(st, "Submitting video&hellip;");
+    const video = await waitForTranscribe("solve", v.video_id, st);
+
+    // 2. Once transcribed (or failed), stop showing the spinner stage.
+    if (video.status === "failed") {
+      throw new Error(
+        video.error
+          ? "Video processing failed \u2014 " + video.error
+          : "Video processing failed (no reason recorded; check the server console)."
+      );
+    }
+
+    // 3. Run the dialogue search on the finished video.
+    const r = await api("/search", { video_id: v.video_id, query: query });
+    statusLine("solve", st, v.video_id, video.status, video.duration);
+    renderResult("solve-result", r);
+  } catch (e) {
+    setStatus(st, "");
+    showError("solve-error", e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function processVideo() {
+  const btn = $("proc-btn");
+  btn.disabled = true;
+  clear("proc");
+  const st = $("proc-status");
+  setStatus(st, "Submitting&hellip;");
+  try {
+    const r = await api("/videos", { url: $("proc-url").value.trim() });
+    startTimer("proc");
+    setStatus(st,
+      '<span class="small">video_id:</span> <code>' + r.video_id + '</code> &nbsp;' +
+      badge(r.status, "proc") + '<span class="spinner"></span>');
+    // Always poll until a terminal state.
+    (async () => {
+      try {
+        const done = await waitForTranscribe("proc", r.video_id, st);
+        if (done.status === "transcribed") {
+          $("search-vid").value = r.video_id;
+        } else if (done.status === "failed") {
+          showError("proc-error", done.error || "Video processing failed (no reason recorded).");
+        }
+      } catch (e) {
+        showError("proc-error", e);
+      }
+    })();
+  } catch (e) {
+    showError("proc-error", e);
+    setStatus(st, "");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function search() {
+  const btn = $("search-btn");
+  btn.disabled = true;
+  clear("search");
+  showStatus("search-status", "Searching transcript...");
+  try {
+    const body = { query: $("search-query").value.trim() };
+    const vid = $("search-vid").value.trim();
+    const url = $("search-url").value.trim();
+    if (vid) body.video_id = vid;
+    if (url) body.url = url;
+    const r = await api("/search", body);
+    showStatus("search-status", "Done.");
+    renderResult("search-result", r);
+  } catch (e) {
+    showStatus("search-status", "");
+    showError("search-error", e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// health check on load
+fetch("/")
+  .then(r => r.json())
+  .then(() => { $("srv").textContent = "online ✅"; })
+  .catch(() => { $("srv").textContent = "offline ❌"; });
+</script>
+
+</body>
+</html>
