@@ -46,6 +46,58 @@ search space from ~100k frames into a single timestamp.
 
 ---
 
+## The approach, end to end
+
+**Step 1 — Intake.** The user submits a media URL (and optionally a dialogue query).
+The API registers the video in PostgreSQL with a fresh UUID and starts processing in a
+background daemon thread, so long-running work never blocks the server. Clients poll
+`GET /videos/{id}` to watch progress.
+
+**Step 2 — Download.** `yt-dlp` downloads the video file. Because many sites block
+datacenter or bare HTTP requests, the downloader uses Chrome browser impersonation so
+the request looks like an ordinary browser session.
+
+**Step 3 — Audio extraction.** Speech, not pixels, is the key to the whole design.
+PyAV (which bundles FFmpeg's decoding libraries, so no external `ffmpeg` binary is
+needed) decodes the video's audio track and re-samples it to a canonical **16 kHz mono
+WAV**. This normalises every source regardless of its original codec, sample rate, or
+channel count.
+
+**Step 4 — Transcription.** `faster-whisper` runs the `small` multilingual model
+(quantized to int8 for speed on CPU) over the WAV. Crucially, we keep **word-level
+timestamps** — every word is stored with its start and end time.
+
+**Step 5 — Indexing.** Each word, its offset, and its timing are stored in PostgreSQL
+as the video's *timeline*. Transcription happens once per video; every later search
+reuses this index, and repeated queries are served from cache.
+
+**Step 6 — Matching.** Given a dialogue line, the query is normalised to lowercase word
+tokens. The engine first looks for an exact contiguous window in the timeline. If that
+fails — whisper can mishear, e.g. *"rebel's"* for *"rebels"* — it falls back to fuzzy
+sliding-window matching using `difflib`'s sequence ratio over window sizes n−1, n, n+1,
+accepting the best window at or above a 0.75 threshold. The match's score is kept so
+callers can judge confidence; if nothing clears the threshold the API returns a `404`
+with an explanation instead of a guess.
+
+**Step 7 — Frame extraction.** The first word of the matched window has a start time
+`t`. OpenCV opens the video and computes `frame_number = round(t × fps)`, then seeks
+directly with `CAP_PROP_POS_FRAMES` — no blind scanning of ~100k frames. The actually
+decoded position is read back, so the reported frame number and timestamp reflect
+reality.
+
+**Step 8 — Persistence & response.** The frame is written as a JPEG under
+`outputs/<video_id>/frames/`, and a match record (query, matched text, timestamp, frame
+number, frame path, score) is stored. The API returns the timestamp as `HH:MM:SS.sss`,
+the frame number, the matched text, and the frame image URL — served statically under
+`/outputs`.
+
+**Why this works.** Spoken dialogue and on-screen subtitles are synchronised by
+construction, so *when* a line is spoken is *where* it appears on screen. The
+transcript turns a ~100k-frame search into a single timestamp — we **listen instead of
+look**.
+
+---
+
 ## Features
 
 - **Word-level transcript index** — every video is transcribed once, then all
@@ -113,6 +165,34 @@ search space from ~100k frames into a single timestamp.
 ### Setup
 
 ```bash
+cd backend
+cp .env.example .env   # fill in your PostgreSQL credentials
+uv sync                # create venv + install dependencies
+uv run alembic upgrade head   # create the schema
+uv run uvicorn main:app --reload
+```
+
+The API is then live at <http://127.0.0.1:8000>.
+
+- Interactive API docs: <http://127.0.0.1:8000/docs>
+- Minimal web UI: <http://127.0.0.1:8000/app>
+
+### Configuration (`.env`)
+
+```bash
+PGHOST='your-neon-endpoint-pooler.aws.neon.tech'
+PGDATABASE='neondb'
+PGUSER='neondb_owner'
+PGPASSWORD='your-password'
+PGSSLMODE='require'
+PGCHANNELBINDING='require'
+
+# Full connection string used by SQLAlchemy / Alembic
+DATABASE_URL='postgresql+psycopg://USER:PASSWORD@HOST/DATABASE?sslmode=require&channel_binding=require'
+```
+
+First run downloads the <100 MB `small` Whisper model automatically.
+
 ---
 
 ## API
@@ -203,30 +283,3 @@ models.
 - This project was built with AI coding assistance; every stage maps directly to
   a module under `backend/services/` and was tested end-to-end against the
   reference URL. See the disclosure in [`DESIGN.md`](backend/docs/DESIGN.md).
-cd backend
-cp .env.example .env   # fill in your PostgreSQL credentials
-uv sync                # create venv + install dependencies
-uv run alembic upgrade head   # create the schema
-uv run uvicorn main:app --reload
-```
-
-The API is then live at <http://127.0.0.1:8000>.
-
-- Interactive API docs: <http://127.0.0.1:8000/docs>
-- Minimal web UI: <http://127.0.0.1:8000/app>
-
-### Configuration (`.env`)
-
-```bash
-PGHOST='your-neon-endpoint-pooler.aws.neon.tech'
-PGDATABASE='neondb'
-PGUSER='neondb_owner'
-PGPASSWORD='your-password'
-PGSSLMODE='require'
-PGCHANNELBINDING='require'
-
-# Full connection string used by SQLAlchemy / Alembic
-DATABASE_URL='postgresql+psycopg://USER:PASSWORD@HOST/DATABASE?sslmode=require&channel_binding=require'
-```
-
-First run downloads the <100 MB `small` Whisper model automatically.
